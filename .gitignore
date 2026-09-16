@@ -1,0 +1,24 @@
+﻿# Dependencies
+node_modules/
+package-lock.json
+
+# Production builds
+dist/
+build/
+uno-web/dist/
+
+# Binaries & Archives
+*.exe
+*.zip
+*.tar.gz
+
+# Firebase cache / temp
+.firebase/
+.firebaserc.local
+
+# Logs and environment
+*.log
+.env
+.env.local
+.DS_Store
+Thumbs.db

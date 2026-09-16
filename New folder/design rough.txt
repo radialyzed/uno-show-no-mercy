@@ -1,0 +1,4 @@
+UI design :
+1. effects of card of real life . eg: when anybody takes any number of card from the deck the effect is real like cards coming one by one
+
+2. we should keep in mind that the ui should be simple and fast enough so that old phones can hold up . not too heavy but not too amateur 
