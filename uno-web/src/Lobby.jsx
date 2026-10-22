@@ -24,7 +24,7 @@ function safeRemoveStorage(key) {
   try { localStorage.removeItem(key); } catch {}
 }
 
-export default function Lobby({ onEnterGame }) {
+export default function Lobby({ onEnterGame, initialWaitingRoom, onClearInitialWaitingRoom }) {
   const [mode, setMode] = useState('create'); // 'create', 'join', or 'waiting'
   const [hostName, setHostName] = useState('');
   const [targetPlayers, setTargetPlayers] = useState(4);
@@ -65,7 +65,15 @@ export default function Lobby({ onEnterGame }) {
     preloadCardAssets();
   }, []);
 
-  const [savedSession, setSavedSession] = useState(() => {
+  // When returning from game-over, skip create/join and go straight to waiting room
+  useEffect(() => {
+    if (initialWaitingRoom) {
+      setWaitingRoom(initialWaitingRoom);
+      setMode('waiting');
+    }
+  }, [initialWaitingRoom]);
+
+    const [savedSession, setSavedSession] = useState(() => {
     try {
       const saved = safeGetStorage('uno_active_session');
       return saved ? JSON.parse(saved) : null;
@@ -355,7 +363,16 @@ export default function Lobby({ onEnterGame }) {
     setMode('create');
   }
 
-  function copyCode() {
+  async function handleToggleReady() {
+    if (!waitingRoom) return;
+    const myPlayer = lobbyPlayers[waitingRoom.myPlayerId];
+    const currentReady = Boolean(myPlayer?.ready);
+    try {
+      await roomSync.togglePlayerReady(waitingRoom.roomCode, waitingRoom.myPlayerId, currentReady);
+    } catch (e) { console.error('toggleReady error:', e); }
+  }
+
+    function copyCode() {
     if (!waitingRoom?.roomCode) return;
     navigator.clipboard?.writeText(waitingRoom.roomCode);
     setCopiedCode(true);
@@ -718,6 +735,31 @@ export default function Lobby({ onEnterGame }) {
                             <span style={{ fontSize: '0.72rem', background: '#ffffff', color: '#000000', padding: '1px 7px', borderRadius: '4px', fontWeight: 800 }}>
                               Host
                             </span>
+                          )}
+                          {/* Ready dot indicator */}
+                          <span
+                            className={player.ready ? 'ready-dot ready-dot--on' : 'ready-dot ready-dot--off'}
+                            title={player.ready ? 'Ready!' : 'Not ready'}
+                          />
+                          {/* Ready toggle button — only for myself */}
+                          {isMe && (
+                            <button
+                              type="button"
+                              onClick={() => { playClickTick(); handleToggleReady(); }}
+                              style={{
+                                padding: '3px 10px',
+                                fontSize: '0.75rem',
+                                borderRadius: '6px',
+                                border: player.ready ? '1px solid #ffffff' : '1px solid rgba(255,255,255,0.3)',
+                                background: player.ready ? 'rgba(255,255,255,0.15)' : 'rgba(255,255,255,0.04)',
+                                color: '#ffffff',
+                                cursor: 'pointer',
+                                fontWeight: 700,
+                                transition: 'all 0.15s',
+                              }}
+                            >
+                              {player.ready ? '✓ Ready' : 'Ready?'}
+                            </button>
                           )}
                         </div>
                       </div>

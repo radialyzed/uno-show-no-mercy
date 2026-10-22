@@ -87,15 +87,50 @@ export async function joinLobbyRoom(roomCode, playerName) {
       };
     }
 
-    throw new Error(`This game is already in progress and "${cleanName}" was not a participant in this room.`);
+    const pubSnap = await get(ref(db, `rooms/${code}/publicState`));
+    const pub = pubSnap.val() || {};
+    const eliminatedCount = Object.values(players).filter(p => p.eliminated).length;
+    const isEarlyGame = (pub.moveCount || 0) <= 10 && eliminatedCount === 0;
+
+    if (isEarlyGame && Object.keys(players).length < 8) {
+      const newPlayerId = `p${Object.keys(players).length}`;
+      await push(ref(db, `rooms/${code}/actions`), {
+        type: 'lateJoin',
+        playerName: cleanName,
+        playerId: newPlayerId,
+        createdAt: Date.now(),
+      });
+      return {
+        roomCode: code,
+        myPlayerId: newPlayerId,
+        isLateJoined: true,
+        isHost: false,
+      };
+    }
+
+    // Deep game: Join as locked single-perspective spectator
+    const specId = `spec_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+    await set(ref(db, `rooms/${code}/spectators/${specId}`), {
+      id: specId,
+      name: cleanName,
+      targetPlayerId: null,
+      joinedAt: Date.now(),
+    });
+    return {
+      roomCode: code,
+      myPlayerId: specId,
+      isSpectator: true,
+      isHost: false,
+      spectatorName: cleanName,
+    };
   }
 
   const playersSnap = await get(ref(db, `rooms/${code}/lobbyPlayers`));
   const lobbyPlayers = playersSnap.val() || {};
   const currentCount = Object.keys(lobbyPlayers).length;
 
-  if (currentCount >= (meta.targetPlayers || 4)) {
-    throw new Error(`Room is full (${currentCount}/${meta.targetPlayers} players already joined).`);
+  if (currentCount >= 8) {
+    throw new Error(`Room is full (maximum 8 players reached).`);
   }
 
   const duplicate = Object.values(lobbyPlayers).some(
@@ -188,6 +223,8 @@ export async function pushFullState(roomCode, state) {
     peekCharges: state.peekCharges || {},
     lastEvent: state.lastEvent || null,
     finalRankings: state.finalRankings || null,
+    moveCount: state.moveCount || 0,
+    allowEarlyJoin: (state.moveCount || 0) <= 10 && state.players.filter(p => p.eliminated).length === 0,
   };
 
   const players = {};
@@ -451,6 +488,9 @@ function applyAction(state, action) {
     case 'drawRouletteCard':
       engine.drawRouletteCard(state, action.playerIndex);
       break;
+    case 'lateJoin':
+      engine.addLatePlayer(state, action.playerName, action.playerId);
+      break;
     default:
       throw new Error(`Unknown action type: ${action.type}`);
   }
@@ -568,3 +608,77 @@ export function listenToPresence(roomCode, callback) {
   return () => off(r, 'value', listener);
 }
 
+
+
+export async function returnRoomToLobby(roomCode) {
+  const [metaSnap, playersSnap, spectatorsSnap] = await Promise.all([
+    get(ref(db, `rooms/${roomCode}/meta`)),
+    get(ref(db, `rooms/${roomCode}/players`)),
+    get(ref(db, `rooms/${roomCode}/spectators`)),
+  ]);
+  const meta = metaSnap.val() || {};
+  const players = playersSnap.val() || {};
+  const spectators = spectatorsSnap.val() || {};
+
+  const lobbyPlayers = {};
+  for (const [id, p] of Object.entries(players)) {
+    lobbyPlayers[id] = {
+      id,
+      name: p.name,
+      isHost: meta.hostPlayerId === id,
+      joinedAt: Date.now(),
+      ready: false,
+    };
+  }
+  for (const [id, s] of Object.entries(spectators)) {
+    if (!lobbyPlayers[id]) {
+      lobbyPlayers[id] = {
+        id,
+        name: s.name,
+        isHost: false,
+        joinedAt: Date.now(),
+        ready: false,
+      };
+    }
+  }
+
+  await update(ref(db, `rooms/${roomCode}/meta`), { status: 'waiting' });
+  await set(ref(db, `rooms/${roomCode}/lobbyPlayers`), lobbyPlayers);
+  await remove(ref(db, `rooms/${roomCode}/spectators`));
+  await remove(ref(db, `rooms/${roomCode}/publicState`));
+  await remove(ref(db, `rooms/${roomCode}/actions`));
+  await remove(ref(db, `rooms/${roomCode}/mercy`));
+}
+
+export async function togglePlayerReady(roomCode, playerId, currentReady) {
+  await update(ref(db, `rooms/${roomCode}/lobbyPlayers/${playerId}`), {
+    ready: !currentReady,
+  });
+}
+
+export async function setSpectatorTarget(roomCode, spectatorId, spectatorName, targetPlayerId) {
+  if (!roomCode || !spectatorId) return;
+  await set(ref(db, `rooms/${roomCode}/spectators/${spectatorId}`), {
+    id: spectatorId,
+    name: spectatorName,
+    targetPlayerId,
+    updatedAt: Date.now(),
+  });
+}
+
+
+export function listenToMetaStatus(roomCode, callback) {
+  const r = ref(db, `rooms/${roomCode}/meta/status`);
+  const unsub = onValue(r, (snap) => {
+    callback(snap.val());
+  });
+  return () => off(r, 'value', unsub);
+}
+
+export function listenToSpectators(roomCode, callback) {
+  const r = ref(db, `rooms/${roomCode}/spectators`);
+  const unsub = onValue(r, (snap) => {
+    callback(snap.val() || {});
+  });
+  return () => off(r, 'value', unsub);
+}

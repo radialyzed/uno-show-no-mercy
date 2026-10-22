@@ -212,6 +212,7 @@ export function playCard(state, playerIndex, cardId, options = {}) {
 
   state.forcedPlayCardId = null;
   state.hasPlayedThisTurn = true;
+  state.moveCount = (state.moveCount || 0) + 1;
   if (card.type !== 'colorRoulette') {
     state.rouletteTargetColor = null;
     state.roulettePile = [];
@@ -745,9 +746,34 @@ export function peekHand(state, playerIndex, targetPlayerId) {
   return state;
 }
 
+export function addLatePlayer(state, playerName, customId = null) {
+  if (state.status !== 'playing') throw new Error('Game is not in progress');
+  const newIndex = state.players.length;
+  const newId = customId || ('p' + newIndex);
+  const newPlayer = {
+    id: newId,
+    name: (playerName || 'Player').trim(),
+    hand: [],
+    eliminated: false,
+  };
+  for (let i = 0; i < 7; i++) {
+    reshuffleIfNeeded(state, 1);
+    if (state.deck.length > 0) newPlayer.hand.push(state.deck.pop());
+  }
+  state.players.push(newPlayer);
+  state.lastEvent = {
+    id: 'latejoin_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+    type: 'playerLateJoined',
+    playerId: newId,
+    playerName: newPlayer.name,
+  };
+  return { state, newPlayerId: newId };
+}
+
 export function createGameWrapped(names) {
   const state = createGame(names);
   state.mercyProcesses = {};
+  state.moveCount = 0;
   state._skipTurnAdvance = false;
   state.hasDrawnThisTurn = false;
   state.hasPlayedThisTurn = false;

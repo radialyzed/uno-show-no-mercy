@@ -68,15 +68,32 @@ class ErrorBoundary extends Component {
 
 export default function App() {
   const [session, setSession] = useState(null);
+  // When host calls "Return to Lobby" from the game-over screen, we pass back
+  // an initialWaitingRoom object so Lobby skips the create/join UI and lands
+  // directly in the waiting-room view with the same room code.
+  const [initialWaitingRoom, setInitialWaitingRoom] = useState(null);
+
+  function handleReturnToLobby({ roomCode, myPlayerId, isHost }) {
+    // Clear the active session so the saved-session banner won't show
+    try {
+      localStorage.removeItem('uno_active_session');
+      sessionStorage.removeItem('uno_active_session');
+    } catch {}
+    setSession(null);
+    setInitialWaitingRoom({ roomCode, myPlayerId, isHost });
+  }
 
   return (
     <ErrorBoundary>
       {!session ? (
-        <Lobby onEnterGame={setSession} />
+        <Lobby
+          onEnterGame={(s) => { setInitialWaitingRoom(null); setSession(s); }}
+          initialWaitingRoom={initialWaitingRoom}
+          onClearInitialWaitingRoom={() => setInitialWaitingRoom(null)}
+        />
       ) : (
-        <GameTable session={session} />
+        <GameTable session={session} onReturnToLobby={handleReturnToLobby} />
       )}
     </ErrorBoundary>
   );
 }
-

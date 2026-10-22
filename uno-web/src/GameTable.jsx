@@ -249,7 +249,7 @@ function CelebrationVideoTile({ target, label, playVideo, isLocal }) {
   );
 }
 
-export default function GameTable({ session }) {
+export default function GameTable({ session, onReturnToLobby }) {
   const { roomCode, myPlayerIndex, myPlayerId } = session;
   const pIdx = typeof myPlayerIndex === 'number' ? myPlayerIndex : Number((myPlayerId || 'p0').replace('p', '')) || 0;
   const voice = useAgoraVoice({
@@ -320,6 +320,18 @@ export default function GameTable({ session }) {
   // Spectator Mode State for Eliminated Players
   const [spectatingPlayerId, setSpectatingPlayerId] = useState(null);
   const [spectatedHand, setSpectatedHand] = useState([]);
+
+  // Locked spectator pick modal
+  const [showSpectatorPicker, setShowSpectatorPicker] = useState(false);
+
+  // Outside spectator: session.isSpectator = true
+  const isOutsideSpectator = Boolean(session && session.isSpectator);
+
+  // Spectators watching me (for "who's watching" badge)
+  const [watchersOfMe, setWatchersOfMe] = useState([]);
+
+  // Flag to prevent double-trigger of return-to-lobby
+  const [returningToLobby, setReturningToLobby] = useState(false);
 
   // Client-side Color Roulette Inspection State (100% local, zero disruption to others)
   const [inspectingRoulette, setInspectingRoulette] = useState(false);
@@ -454,21 +466,48 @@ export default function GameTable({ session }) {
   }
 
 
-  // Auto select / switch spectated player when eliminated
-  useEffect(() => {
-    if (!isEliminated) return;
-    const currentStillActive = activePlayers.some(([id]) => id === spectatingPlayerId);
-    if (!currentStillActive && activePlayers.length > 0) {
-      setSpectatingPlayerId(activePlayers[0][0]);
-    }
-  }, [isEliminated, spectatingPlayerId, activePlayers]);
 
   // Listen to spectated player's hand in real-time
   useEffect(() => {
-    if (!isEliminated || !spectatingPlayerId) return;
+    if ((!isEliminated && !isOutsideSpectator) || !spectatingPlayerId) return;
     const unsub = roomSync.listenToMyHand(roomCode, spectatingPlayerId, setSpectatedHand);
     return () => unsub();
   }, [isEliminated, spectatingPlayerId, roomCode]);
+
+
+  // Listen to spectators node to derive "who is watching me"
+  useEffect(() => {
+    if (isEliminated || isOutsideSpectator) return;
+    const unsub = roomSync.listenToSpectators(roomCode, (specs) => {
+      const watchers = Object.values(specs).filter(s => s.targetPlayerId === myPlayerId);
+      setWatchersOfMe(watchers);
+    });
+    return () => unsub();
+  }, [roomCode, myPlayerId, isEliminated, isOutsideSpectator]);
+
+  // Non-host: listen for meta.status flipping to "waiting" = host triggered return-to-lobby
+  useEffect(() => {
+    if (session && session.isHost) return;
+    const unsub = roomSync.listenToMetaStatus(roomCode, (status) => {
+      if (status === "waiting") {
+        setReturningToLobby(true);
+        if (onReturnToLobby) {
+          onReturnToLobby({ roomCode, myPlayerId, isHost: false });
+        }
+      }
+    });
+    return () => unsub();
+  }, [roomCode, myPlayerId, onReturnToLobby]);
+
+  // Show spectator picker when spectating player gets eliminated
+  useEffect(() => {
+    if (!isEliminated && !isOutsideSpectator) return;
+    const chosenStillActive = activePlayers.some(([id]) => id === spectatingPlayerId);
+    if (!chosenStillActive) {
+      setSpectatingPlayerId(null);
+      setShowSpectatorPicker(true);
+    }
+  }, [isEliminated, isOutsideSpectator, spectatingPlayerId, activePlayers]);
 
   const isMyTurn = !isEliminated && publicState?.currentPlayerIndex === myPlayerIndex;
 
@@ -642,8 +681,27 @@ export default function GameTable({ session }) {
           </div>
 
           <div className="game-over-actions">
-            <button className="btn btn-primary leave-btn" onClick={handleLeaveGame}>
-              🚪 Back to Lobby
+            {session && session.isHost ? (
+              <button
+                className="btn btn-primary leave-btn return-to-lobby-btn"
+                onClick={async () => {
+                  playClickTick();
+                  try { await roomSync.returnRoomToLobby(roomCode); } catch(e) { console.error(e); }
+                  if (onReturnToLobby) {
+                    onReturnToLobby({ roomCode, myPlayerId, isHost: true });
+                  } else { handleLeaveGame(); }
+                }}
+              >
+                🏠 Play Again (Same Room)
+              </button>
+            ) : (
+              <div className="waiting-for-host-pill">
+                <span className="waiting-dot" />
+                Waiting for host to start next round...
+              </div>
+            )}
+            <button className="btn btn-secondary leave-btn" onClick={handleLeaveGame} style={{ marginTop: "8px" }}>
+              🚪 Leave Room
             </button>
           </div>
         </div>
@@ -1426,39 +1484,60 @@ export default function GameTable({ session }) {
         )}
       </div>
 
-      {/* Ghost Spectator Mode Bar for Disqualified / Eliminated Players */}
-      {isEliminated && (
+      {/* Locked Single-Perspective Spectator */}
+      {(isEliminated || isOutsideSpectator) && (
         <div className="spectator-control-bar">
-          <div className="spectator-info">
-            <span className="spectator-tag">👀 Spectator Mode</span>
-            <span className="spectator-current">
-              Watching: <strong>{players[spectatingPlayerId]?.name || 'Player'}</strong> ({spectatedHand.length} cards)
-            </span>
-          </div>
-          <div className="spectator-targets">
-            <span className="spectator-label">Switch Player:</span>
-            {activePlayers.map(([id, p]) => (
-              <button
-                key={id}
-                className={`spectator-switch-btn ${spectatingPlayerId === id ? 'active' : ''}`}
-                onClick={() => {
-                  playClickTick();
-                  setSpectatingPlayerId(id);
-                }}
-              >
-                👁️ {p.name}
-              </button>
-            ))}
-          </div>
+          {(showSpectatorPicker || !spectatingPlayerId) ? (
+            <div className="spectator-pick-modal">
+              <div className="spectator-pick-title">
+                {isEliminated ? "You were eliminated." : "You joined as a spectator."}
+              </div>
+              <div className="spectator-pick-subtitle">Choose a player to follow:</div>
+              <div className="spectator-pick-buttons">
+                {activePlayers.map(([id, p]) => (
+                  <button
+                    key={id}
+                    className="spectator-pick-btn"
+                    onClick={() => {
+                      playClickTick();
+                      setSpectatingPlayerId(id);
+                      setShowSpectatorPicker(false);
+                      roomSync.setSpectatorTarget(roomCode, myPlayerId, myName, id).catch(() => {});
+                    }}
+                  >
+                    {p.name}
+                    <span style={{ opacity: 0.6, fontSize: "0.8em", marginLeft: "6px" }}>
+                      ({p.handCount != null ? p.handCount : "?"} cards)
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="spectator-info">
+              <span className="spectator-tag">👀 Spectator Mode</span>
+              <span className="spectator-current">
+                Following: <strong>{players[spectatingPlayerId]?.name || "Player"}</strong>
+                <span className="spectator-locked-label"> · 🔒 Locked</span>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* "Who is watching me" badge */}
+      {!isEliminated && !isOutsideSpectator && watchersOfMe.length > 0 && (
+        <div className="watcher-badge">
+          👁️ {watchersOfMe.map(w => w.name).join(", ")} {watchersOfMe.length === 1 ? "is" : "are"} watching your hand
         </div>
       )}
 
       {/* Hand Area */}
       <div className="hand-area">
-        {isEliminated ? (
+        {(isEliminated || isOutsideSpectator) ? (
           <div className="my-hand-header">
             <span className="my-hand-badge spectator-badge">
-              👀 {players[spectatingPlayerId]?.name || 'Player'}'s Hand ({spectatedHand.length} cards)
+              👀 {spectatingPlayerId ? ((players[spectatingPlayerId]?.name || 'Player') + "'s Hand (" + spectatedHand.length + " cards)") : 'Choose a player to follow...'}
             </span>
           </div>
         ) : (
@@ -1489,7 +1568,7 @@ export default function GameTable({ session }) {
         )}
 
         <div className="hand-cards">
-          {(isEliminated ? spectatedHand : myHand).map(card => {
+          {((isEliminated || isOutsideSpectator) ? spectatedHand : myHand).map(card => {
             const legal = !isEliminated && isMyTurn && !publicState.rouletteActive && (
               stackActive
                 ? canStackOnto(card, publicState.drawStackTopCard)
