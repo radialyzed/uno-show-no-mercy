@@ -276,6 +276,17 @@ export function playCard(state, playerIndex, cardId, options = {}) {
   if (state.status === 'finished') return state;
 
   if (!state._skipTurnAdvance) {
+    if (player.hand.length >= 26) {
+      player.eliminated = true;
+      player.eliminatedReason = 'mercy_rule';
+      player.setAsideHand = player.hand;
+      player.hand = [];
+      delete state.mercyProcesses[player.id];
+      if (!checkWinCondition(state)) {
+        ensureCurrentPlayerValid(state);
+      }
+      return state;
+    }
     advanceTurn(state);
   } else {
     state.hasDrawnThisTurn = false;
@@ -507,7 +518,8 @@ export function drawVoluntary(state, playerIndex) {
       }
     }
     state.hasDrawnThisTurn = true;
-    state.forcedPlayCardId = playableCard ? playableCard.id : null;
+    // Player is NOT forced to play the drawn card - they may play it or pass freely
+    state.forcedPlayCardId = null;
   }
 
   return state;
@@ -667,6 +679,9 @@ export function callUno(state, playerIndex) {
   const player = state.players[playerIndex];
   if (!player || player.eliminated) throw new Error('Invalid player');
   if (player.hand.length > 2) throw new Error('Can only call UNO with 2 or fewer cards');
+  if (player.hand.length === 2 && !hasLegalMove(state, playerIndex)) {
+    throw new Error('Cannot call UNO without a legal card to play down to 1');
+  }
   if (!state.unoCalls) state.unoCalls = {};
   state.unoCalls[player.id] = true;
   if (state.unoCatchOpportunity && state.unoCatchOpportunity.playerId === player.id) {

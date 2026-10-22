@@ -83,35 +83,15 @@ console.log('=== Testing Turn Action Rules ===');
 
   // Player should have drawn 3 cards: yellow 8, green 9, blue 2
   assert.strictEqual(player.hand.length, 5);
-  assert.strictEqual(state.forcedPlayCardId, 'playable_blue');
+  assert.strictEqual(state.forcedPlayCardId, null, 'Drawn card should not force mandatory play');
   assert.strictEqual(state.hasDrawnThisTurn, true);
 
-  // Now, passing MUST be rejected because forcedPlayCardId is set
-  let passAfterForcedError = false;
-  try {
-    engine.endTurnVoluntary(state, state.currentPlayerIndex);
-  } catch (err) {
-    passAfterForcedError = true;
-    assert(err.message.includes('must play the card drawn from the forced draw'), err.message);
-  }
-  assert.strictEqual(passAfterForcedError, true, 'Passing must be rejected when forcedPlayCardId is active');
-
-  // Playing a different card must also be rejected
-  let wrongCardError = false;
-  try {
-    engine.playCard(state, state.currentPlayerIndex, 'red_1_a');
-  } catch (err) {
-    wrongCardError = true;
-    assert(err.message.includes('Must play the mandatory drawn card'), err.message);
-  }
-  assert.strictEqual(wrongCardError, true, 'Playing any card other than the mandatory card must be rejected');
-
-  // Playing the mandatory card MUST succeed
+  // Player CAN freely choose to play the drawn card
   const curIdx = state.currentPlayerIndex;
   engine.playCard(state, curIdx, 'playable_blue');
   assert.strictEqual(state.forcedPlayCardId, null);
-  assert.notStrictEqual(state.currentPlayerIndex, curIdx, 'Turn should advance after playing mandatory card');
-  console.log('PASS - Forced draw draws until playable, enforces mandatory play, and rejects passing');
+  assert.notStrictEqual(state.currentPlayerIndex, curIdx, 'Turn should advance after playing drawn card');
+  console.log('PASS - Drawing when having 0 legal cards draws until playable, with optional play/pass');
 }
 
 // --- Test 4: Cannot pass while draw stack is active ---

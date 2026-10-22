@@ -668,12 +668,17 @@ export default function GameTable({ session }) {
   const catchOpp = publicState.unoCatchOpportunity;
   const canCatchOpponent = Boolean(catchOpp && catchOpp.playerId !== myPlayerId && now < catchOpp.expiresAt);
 
+  const hasPlayableCard = myHand.some(card => {
+    if (publicState.rouletteTargetColor) return card.color === publicState.rouletteTargetColor;
+    if (WILD_FAMILY.includes(card.type)) return true;
+    return isLegalPlay(card, top, publicState.currentColor, publicState.drawStack, publicState.rouletteTargetColor);
+  });
+
   // UNO Call Button:
-  // - Hidden when holding 3 cards, or when holding 2 cards during other players' turns.
-  // - Visible on my turn when holding 2 cards (to call UNO before/as playing down to 1 card).
+  // - Visible on my turn when holding 2 cards AND holding a legal card to play down to 1 card.
   // - Also visible when holding 1 card without having called UNO yet (urgent window to call before opponent catches).
   const showUnoCallButton = !isEliminated && !publicState.rouletteActive && (
-    (isMyTurn && myHand.length === 2) ||
+    (isMyTurn && myHand.length === 2 && hasPlayableCard) ||
     (myHand.length === 1 && !hasCalledUno)
   );
 
