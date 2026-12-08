@@ -73,14 +73,14 @@ export default function App() {
   // directly in the waiting-room view with the same room code.
   const [initialWaitingRoom, setInitialWaitingRoom] = useState(null);
 
-  function handleReturnToLobby({ roomCode, myPlayerId, isHost }) {
+  function handleReturnToLobby({ roomCode, myPlayerId, isHost, isSpectator = false, spectatorName = null, playerName = null }) {
     // Clear the active session so the saved-session banner won't show
     try {
       localStorage.removeItem('uno_active_session');
       sessionStorage.removeItem('uno_active_session');
     } catch {}
     setSession(null);
-    setInitialWaitingRoom({ roomCode, myPlayerId, isHost });
+    setInitialWaitingRoom({ roomCode, myPlayerId, isHost, isSpectator, spectatorName, playerName });
   }
 
   return (

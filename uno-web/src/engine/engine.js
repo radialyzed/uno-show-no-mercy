@@ -748,11 +748,16 @@ export function peekHand(state, playerIndex, targetPlayerId) {
 
 export function addLatePlayer(state, playerName, customId = null) {
   if (state.status !== 'playing') throw new Error('Game is not in progress');
+  if (state.players.length >= 10) throw new Error('Maximum of 10 players reached.');
   const newIndex = state.players.length;
   const newId = customId || ('p' + newIndex);
+  if (state.players.some(p => p.id === newId)) {
+    throw new Error(`Player ID "${newId}" already exists.`);
+  }
+  const cleanName = (playerName || 'Player').trim() || 'Player';
   const newPlayer = {
     id: newId,
-    name: (playerName || 'Player').trim(),
+    name: cleanName,
     hand: [],
     eliminated: false,
   };
@@ -761,6 +766,9 @@ export function addLatePlayer(state, playerName, customId = null) {
     if (state.deck.length > 0) newPlayer.hand.push(state.deck.pop());
   }
   state.players.push(newPlayer);
+  if (!state.peekCharges) state.peekCharges = {};
+  state.peekCharges[newId] = 3;
+  if (!state.unoCalls) state.unoCalls = {};
   state.lastEvent = {
     id: 'latejoin_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
     type: 'playerLateJoined',

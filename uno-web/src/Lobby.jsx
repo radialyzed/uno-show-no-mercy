@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { ref, get, set, onValue, off } from 'firebase/database';
 import { db } from './firebaseConfig.js';
 import * as roomSync from './roomSync.js';
@@ -70,8 +70,9 @@ export default function Lobby({ onEnterGame, initialWaitingRoom, onClearInitialW
     if (initialWaitingRoom) {
       setWaitingRoom(initialWaitingRoom);
       setMode('waiting');
+      if (onClearInitialWaitingRoom) onClearInitialWaitingRoom();
     }
-  }, [initialWaitingRoom]);
+  }, [initialWaitingRoom, onClearInitialWaitingRoom]);
 
     const [savedSession, setSavedSession] = useState(() => {
     try {
