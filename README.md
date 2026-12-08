@@ -92,6 +92,16 @@ cd ..
 npx firebase deploy --only hosting
 ```
 
+## Live Demo
+
+Play the game instantly — no install, no clone, just open in your browser:
+
+**🔗** https://uno-no-mercy-4730a.web.app/
+
+*Works on phone, desktop, or tablet. Uses your room + player name to join multiplayer games.*
+
+---
+
 ## Rules
 
 The deck and Mercy Rule are a **house-ruled version** ("Show 'Em No Mercy") verified against the physical deck. The full, authoritative spec lives in [`PROJECT_SPEC.md`](./PROJECT_SPEC.md).
