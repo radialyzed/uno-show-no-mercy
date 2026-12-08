@@ -2,6 +2,22 @@
 
 A **browser-based online multiplayer** version of UNO with a custom 168-card "Show 'Em No Mercy" deck, built for playing with friends — no app install, just open the link on your phone or desktop.
 
+## 📸 Screenshots
+
+<p align="center">
+  <img src="https://github.com/radialyzed/uno-show-no-mercy/blob/main/uno-web/public/wild_bg_desktop.jpg" alt="Game table background" width="400"/>
+  <img src="https://github.com/radialyzed/uno-show-no-mercy/blob/main/uno-web/public/cards/red_0.png" alt="Red 0 card" width="150"/>
+</p>
+
+*Left: Game table with custom background. Right: Example card from the 168-card custom deck.*
+
+**UI Overview:**
+- **Lobby screen** — Create or join a room, set your player name, see ready lights for all participants
+- **Game table** — Custom card backgrounds, discard pile, current color indicator, turn indicator
+- **Hand display** — Your cards shown with large touch-friendly hit areas; card types include numbers, actions (Skip, Reverse, Draw Two, Draw Four, Skip Everyone, Discard All), and special wild cards (Wild Draw 6, Wild Draw 10, Color Roulette/"Sad Face", Wild Reverse Draw 4)
+- **Side panels** — Player hands (spectators see others' hands), chat/status area, vote timer during Mercy Rule
+- **Card effects** — Animations for Skip (card vanishes), Reverse (direction flips), Draw cards pile onto hand, Discard All fans out, Color Roulette reveals cards until matching color
+
 ## Features
 
 - **Real-time 4-player games** over the browser (works great on Android phones)
