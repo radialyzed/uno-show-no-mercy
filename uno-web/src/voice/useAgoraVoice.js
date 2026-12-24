@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { agoraVoice } from './agoraVoiceManager';
 
 export function useAgoraVoice({ roomCode, playerIndex, playerId, autoJoin = false }) {
   const [voiceState, setVoiceState] = useState(() => agoraVoice.getState());
+  const autoJoinAttemptedRef = useRef(false);
 
   useEffect(() => {
     const unsubscribe = agoraVoice.subscribe((newState) => {
@@ -13,10 +14,16 @@ export function useAgoraVoice({ roomCode, playerIndex, playerId, autoJoin = fals
 
   const joinVoice = useCallback(async () => {
     if (!roomCode) return;
+    autoJoinAttemptedRef.current = true;
     await agoraVoice.joinVoice({ roomCode, playerIndex, playerId });
   }, [roomCode, playerIndex, playerId]);
 
   const leaveVoice = useCallback(async () => {
+    autoJoinAttemptedRef.current = true;
+    try {
+      sessionStorage.removeItem('uno_auto_join_voice');
+      localStorage.removeItem('uno_auto_join_voice');
+    } catch {}
     await agoraVoice.leaveVoice();
   }, []);
 
@@ -29,7 +36,8 @@ export function useAgoraVoice({ roomCode, playerIndex, playerId, autoJoin = fals
   }, [voiceState.isDeafened]);
 
   useEffect(() => {
-    if (autoJoin && roomCode && !voiceState.inVoice && !voiceState.isConnecting) {
+    if (autoJoin && !autoJoinAttemptedRef.current && roomCode && !voiceState.inVoice && !voiceState.isConnecting) {
+      autoJoinAttemptedRef.current = true;
       joinVoice();
     }
   }, [autoJoin, roomCode, joinVoice, voiceState.inVoice, voiceState.isConnecting]);

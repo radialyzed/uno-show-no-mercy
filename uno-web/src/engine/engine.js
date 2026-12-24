@@ -151,8 +151,9 @@ function removeFromHand(player, cardId) {
 
 export function playCard(state, playerIndex, cardId, options = {}) {
   if (state.status === 'finished') throw new Error('Game already finished');
+  if (playerIndex !== state.currentPlayerIndex) throw new Error('Not your turn');
   const player = state.players[playerIndex];
-  if (player.eliminated) throw new Error('Eliminated players cannot play');
+  if (!player || player.eliminated) throw new Error('Eliminated players cannot play');
 
   if (state.forcedPlayCardId && cardId !== state.forcedPlayCardId) {
     throw new Error(`Must play the mandatory drawn card (${state.forcedPlayCardId})`);
@@ -205,8 +206,15 @@ export function playCard(state, playerIndex, cardId, options = {}) {
       if (card.type === 'wildReverseDraw4') {
         state.direction *= -1;
       }
-    } else {
+    } else if (player.hand.length > 0) {
+      // Only apply non-stack effects (like 7 swap / 0 pass) if the player didn't just empty their hand.
+      // Playing your last card as a 7 or 0 wins immediately without swapping/passing the empty hand!
       applyNonStackEffect(state, playerIndex, card, options);
+    } else {
+      if (card.color) state.currentColor = card.color;
+      if (WILD_FAMILY.includes(card.type) && card.type !== 'colorRoulette' && options?.chosenColor) {
+        state.currentColor = options.chosenColor;
+      }
     }
   }
 
@@ -263,18 +271,22 @@ export function playCard(state, playerIndex, cardId, options = {}) {
     }
   }
 
-  // Mid-turn recovery check:
-  // If player brought their hand down to <= 25, resolve Mercy immediately and stop the timer!
-  if (state.mercyProcesses[player.id]) {
-    if (player.hand.length <= 25) {
-      mercy.checkHandRecovery(state.mercyProcesses[player.id], player.hand.length);
-      finalizeEliminationIfNeeded(state, player.id);
+  // Mid-turn recovery & Mercy check across ALL active players
+  // (e.g. a 7 swap or 0 pass can push another player >= 26 cards or relieve the current player)
+  for (let i = 0; i < state.players.length; i++) {
+    const p = state.players[i];
+    if (p.eliminated) continue;
+    if (state.mercyProcesses[p.id]) {
+      if (p.hand.length <= 25) {
+        mercy.checkHandRecovery(state.mercyProcesses[p.id], p.hand.length);
+        finalizeEliminationIfNeeded(state, p.id);
+      }
+    } else {
+      checkAndStartMercy(state, i);
     }
-  } else {
-    checkAndStartMercy(state, playerIndex);
+    finalizeEliminationIfNeeded(state, p.id);
+    if (state.status === 'finished') return state;
   }
-  finalizeEliminationIfNeeded(state, player.id);
-  if (state.status === 'finished') return state;
 
   if (!state._skipTurnAdvance) {
     if (player.hand.length >= 26) {
@@ -478,6 +490,8 @@ export function drawRouletteCard(state, playerIndex) {
 }
 
 export function drawVoluntary(state, playerIndex) {
+  if (state.status === 'finished') throw new Error('Game already finished');
+  if (playerIndex !== state.currentPlayerIndex) throw new Error('Not your turn');
   if (state.rouletteActive) {
     return drawRouletteCard(state, playerIndex);
   }
@@ -527,6 +541,9 @@ export function drawVoluntary(state, playerIndex) {
 }
 
 export function takeStackPenalty(state, playerIndex) {
+  if (state.status === 'finished') throw new Error('Game already finished');
+  if (playerIndex !== state.currentPlayerIndex) throw new Error('Not your turn');
+  if (!state.drawStack || state.drawStack <= 0) throw new Error('No active draw stack to take');
   const { amount, canPlayAfter } = stacking.resolveStackTaken(state);
   drawCards(state, playerIndex, amount);
   state.lastEvent = {
@@ -567,6 +584,8 @@ export function takeStackPenalty(state, playerIndex) {
 }
 
 export function endTurnVoluntary(state, playerIndex) {
+  if (state.status === 'finished') throw new Error('Game already finished');
+  if (playerIndex !== state.currentPlayerIndex) throw new Error('Not your turn');
   if (state.rouletteActive) {
     throw new Error('Cannot pass during Color Roulette: click the deck to reveal cards until the target color is found');
   }
@@ -778,8 +797,8 @@ export function addLatePlayer(state, playerName, customId = null) {
   return { state, newPlayerId: newId };
 }
 
-export function createGameWrapped(names) {
-  const state = createGame(names);
+export function createGameWrapped(names, playerIds = null) {
+  const state = createGame(names, playerIds);
   state.mercyProcesses = {};
   state.moveCount = 0;
   state._skipTurnAdvance = false;

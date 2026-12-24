@@ -9,7 +9,7 @@
 
 const { buildDeck, shuffle } = require('./deck');
 
-function createGame(playerNames) {
+function createGame(playerNames, playerIds = null) {
   if (!Array.isArray(playerNames) || playerNames.length < 2) {
     throw new Error('Need at least 2 player names to start a game');
   }
@@ -17,7 +17,7 @@ function createGame(playerNames) {
   let deck = shuffle(buildDeck());
 
   const players = playerNames.map((name, i) => ({
-    id: `p${i}`,
+    id: (Array.isArray(playerIds) && playerIds[i]) ? playerIds[i] : `p${i}`,
     name,
     hand: [],
     eliminated: false,

@@ -331,12 +331,23 @@ export default function Lobby({ onEnterGame, initialWaitingRoom, onClearInitialW
         deviceToken = 'tab_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now();
         safeSetStorage('uno_tab_token', deviceToken);
       }
-      await set(ref(db, `rooms/${waitingRoom.roomCode}/claimedSlots/p0`), deviceToken);
+      const hostId = waitingRoom.myPlayerId || 'p0';
+      await set(ref(db, `rooms/${waitingRoom.roomCode}/claimedSlots/${hostId}`), deviceToken);
+
+      const sortedList = Object.values(lobbyPlayers).sort((a, b) => {
+        const aIsP = /^p\d+$/.test(a.id);
+        const bIsP = /^p\d+$/.test(b.id);
+        if (aIsP && bIsP) return Number(a.id.slice(1)) - Number(b.id.slice(1));
+        if (aIsP) return -1;
+        if (bIsP) return 1;
+        return (a.joinedAt || 0) - (b.joinedAt || 0);
+      });
+      const hostIdx = sortedList.findIndex(p => p.id === hostId);
 
       const sessionData = {
         roomCode: waitingRoom.roomCode,
-        myPlayerIndex: 0,
-        myPlayerId: 'p0',
+        myPlayerIndex: hostIdx >= 0 ? hostIdx : 0,
+        myPlayerId: hostId,
         isHost: true,
       };
       safeSetStorage('uno_active_session', JSON.stringify(sessionData));
@@ -389,9 +400,12 @@ export default function Lobby({ onEnterGame, initialWaitingRoom, onClearInitialW
   }
 
   const playersList = Object.values(lobbyPlayers).sort((a, b) => {
-    const idxA = Number(a.id.replace('p', ''));
-    const idxB = Number(b.id.replace('p', ''));
-    return idxA - idxB;
+    const aIsP = /^p\d+$/.test(a.id);
+    const bIsP = /^p\d+$/.test(b.id);
+    if (aIsP && bIsP) return Number(a.id.slice(1)) - Number(b.id.slice(1));
+    if (aIsP) return -1;
+    if (bIsP) return 1;
+    return (a.joinedAt || 0) - (b.joinedAt || 0);
   });
 
   const maxSlots = roomMeta?.targetPlayers || targetPlayers || 4;
@@ -470,8 +484,8 @@ export default function Lobby({ onEnterGame, initialWaitingRoom, onClearInitialW
                 <label style={{ fontSize: '0.78rem', color: 'rgba(255, 255, 255, 0.6)', textTransform: 'uppercase', letterSpacing: '1px', fontWeight: 600, marginTop: '2px' }}>
                   Total Players
                 </label>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '6px' }}>
-                  {[2, 3, 4, 5, 6, 7, 8, 9, 10].map(num => (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' }}>
+                  {[2, 3, 4, 5, 6, 7, 8].map(num => (
                     <button
                       key={num}
                       type="button"

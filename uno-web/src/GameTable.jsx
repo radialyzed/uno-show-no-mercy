@@ -264,8 +264,20 @@ export default function GameTable({ session, onReturnToLobby }) {
 
   const playerOrder = useMemo(() => {
     if (!players) return [];
-    return Object.entries(players).sort(([a], [b]) => Number(a.replace('p','')) - Number(b.replace('p','')));
+    return Object.entries(players).sort(([a], [b]) => {
+      const aIsP = /^p\d+$/.test(a);
+      const bIsP = /^p\d+$/.test(b);
+      if (aIsP && bIsP) return Number(a.slice(1)) - Number(b.slice(1));
+      if (aIsP) return -1;
+      if (bIsP) return 1;
+      return a.localeCompare(b);
+    });
   }, [players]);
+
+  const effectivePlayerIndex = useMemo(() => {
+    const idx = playerOrder.findIndex(([id]) => id === myPlayerId);
+    return idx >= 0 ? idx : pIdx;
+  }, [playerOrder, myPlayerId, pIdx]);
 
   const activePlayers = useMemo(() => {
     return playerOrder.filter(([id, p]) => !p.eliminated);
@@ -509,7 +521,7 @@ export default function GameTable({ session, onReturnToLobby }) {
     }
   }, [isEliminated, isOutsideSpectator, spectatingPlayerId, activePlayers]);
 
-  const isMyTurn = !isEliminated && publicState?.currentPlayerIndex === myPlayerIndex;
+  const isMyTurn = !isEliminated && publicState?.currentPlayerIndex === effectivePlayerIndex;
 
   // Play turn alert chime when it becomes my turn
   useEffect(() => {
@@ -746,7 +758,7 @@ export default function GameTable({ session, onReturnToLobby }) {
   const activeMercyProc = activeMercy ? activeMercy[1] : null;
 
   function sendAction(action) {
-    roomSync.sendAction(roomCode, { ...action, playerIndex: myPlayerIndex });
+    roomSync.sendAction(roomCode, { ...action, playerId: myPlayerId, playerIndex: effectivePlayerIndex });
   }
 
   function handleCallUno() {

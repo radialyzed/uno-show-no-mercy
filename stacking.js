@@ -38,7 +38,7 @@ const DRAW_VALUES = {
   
   // Returns true if `card` is black/wild (for the turn-loss rule).
   function isBlackCard(card) {
-    return card.color === null;
+    return card.color == null;
   }
   
   // Can `card` be played to respond to (stack onto) the current top-of-stack card?

@@ -79,6 +79,15 @@ export async function joinLobbyRoom(roomCode, playerName) {
 
     if (matchedEntry) {
       const [matchedPlayerId] = matchedEntry;
+      const claimedSnap = await get(ref(db, `rooms/${code}/claimedSlots/${matchedPlayerId}`));
+      const claimedToken = claimedSnap.val();
+      let myToken = null;
+      try {
+        myToken = sessionStorage.getItem('uno_tab_token') || localStorage.getItem('uno_tab_token');
+      } catch {}
+      if (claimedToken && claimedToken !== true && claimedToken !== myToken) {
+        throw new Error(`Seat "${cleanName}" is already claimed on another device. Use a different name to join or spectate.`);
+      }
       return {
         roomCode: code,
         myPlayerId: matchedPlayerId,
@@ -93,7 +102,9 @@ export async function joinLobbyRoom(roomCode, playerName) {
     const isEarlyGame = (pub.moveCount || 0) <= 10 && eliminatedCount === 0;
 
     if (isEarlyGame && Object.keys(players).length < 8) {
-      const newPlayerId = `p${Object.keys(players).length}`;
+      let slotIdx = 0;
+      while (players[`p${slotIdx}`]) slotIdx++;
+      const newPlayerId = `p${slotIdx}`;
       await push(ref(db, `rooms/${code}/actions`), {
         type: 'lateJoin',
         playerName: cleanName,
@@ -170,24 +181,35 @@ export async function leaveLobbyRoom(roomCode, playerId) {
   await remove(ref(db, `rooms/${roomCode}/lobbyPlayers/${playerId}`));
 }
 
+function comparePlayerIds(aId, bId, metaMap = null) {
+  const aIsP = /^p\d+$/.test(aId);
+  const bIsP = /^p\d+$/.test(bId);
+  if (aIsP && bIsP) return Number(aId.slice(1)) - Number(bId.slice(1));
+  if (aIsP) return -1;
+  if (bIsP) return 1;
+  if (metaMap) {
+    return (metaMap[aId]?.joinedAt || 0) - (metaMap[bId]?.joinedAt || 0);
+  }
+  return aId.localeCompare(bId);
+}
+
 export async function startLobbyGame(roomCode) {
   const playersSnap = await get(ref(db, `rooms/${roomCode}/lobbyPlayers`));
   if (!playersSnap.exists()) {
     throw new Error('No players found in room.');
   }
   const lobbyPlayers = playersSnap.val();
-  const sortedPlayers = Object.values(lobbyPlayers).sort((a, b) => {
-    const idxA = Number(a.id.replace('p', ''));
-    const idxB = Number(b.id.replace('p', ''));
-    return idxA - idxB;
-  });
+  const sortedPlayers = Object.values(lobbyPlayers).sort((a, b) =>
+    comparePlayerIds(a.id, b.id, lobbyPlayers)
+  );
 
   if (sortedPlayers.length < 2) {
     throw new Error('At least 2 players are needed to start the game.');
   }
 
   const playerNames = sortedPlayers.map(p => p.name);
-  const state = engine.createGameWrapped(playerNames);
+  const playerIds = sortedPlayers.map(p => p.id);
+  const state = engine.createGameWrapped(playerNames, playerIds);
 
   // Push full initial state
   await pushFullState(roomCode, state);
@@ -299,9 +321,7 @@ export async function reconstructEngineState(roomCode) {
   const handsData = handsSnap.val() || {};
   const mercyData = mercySnap.val() || {};
 
-  const sortedPlayerIds = Object.keys(playersData).sort((a, b) => {
-    return Number(a.replace('p', '')) - Number(b.replace('p', ''));
-  });
+  const sortedPlayerIds = Object.keys(playersData).sort((a, b) => comparePlayerIds(a, b));
 
   const players = sortedPlayerIds.map(id => ({
     id,
@@ -318,7 +338,7 @@ export async function reconstructEngineState(roomCode) {
       phaseStartedAt: m.phaseStartedAt,
       phaseExpiresAt: m.phaseExpiresAt,
       votes: m.votes || {},
-      otherPlayerIds: sortedPlayerIds.filter(id => id !== pid),
+      otherPlayerIds: sortedPlayerIds.filter(id => id !== pid && !playersData[id]?.eliminated),
     };
   }
 
@@ -340,6 +360,7 @@ export async function reconstructEngineState(roomCode) {
     lastRoulette: publicState.lastRoulette || null,
     status: publicState.status || 'playing',
     winnerId: publicState.winnerId || null,
+    moveCount: publicState.moveCount || 0,
     unoCalls: publicState.unoCalls || {},
     unoCatchOpportunity: publicState.unoCatchOpportunity || null,
     peekCharges: publicState.peekCharges || {},
@@ -354,20 +375,26 @@ export async function reconstructEngineState(roomCode) {
 export function listenForActions(roomCode, state, { onError, onStateChange } = {}) {
   const actionsRef = ref(db, `rooms/${roomCode}/actions`);
   const presenceRef = ref(db, `rooms/${roomCode}/presence`);
+  const offsetRef = ref(db, '.info/serverTimeOffset');
   let isProcessing = false;
   let presenceMap = {};
+  let serverTimeOffset = 0;
 
   const presenceListener = onValue(presenceRef, (snap) => {
     presenceMap = snap.val() || {};
+  });
+  const offsetListener = onValue(offsetRef, (snap) => {
+    serverTimeOffset = snap.val() || 0;
   });
 
   let inactiveTurnPlayerId = null;
   let inactiveTurnStartTime = null;
 
-  // Background timer ticker for Mercy Rule, UNO Catch, and 1-second Inactive Player Auto-Skip
+  // Background timer ticker for Mercy Rule, UNO Catch, and Inactive Player Auto-Skip
   const timerInterval = setInterval(() => {
     let stateChanged = false;
     const now = Date.now();
+    const serverNow = now + serverTimeOffset;
 
     // 1. Check UNO Catch Opportunity expiry
     if (state.unoCatchOpportunity && now > state.unoCatchOpportunity.expiresAt) {
@@ -391,18 +418,18 @@ export function listenForActions(roomCode, state, { onError, onStateChange } = {
       }
     }
 
-    // 3. Check for Inactive Player on their turn (1-second background check then auto-skip)
+    // 3. Check for Inactive Player on their turn (15-second grace period after true disconnect)
     if (state.status === 'playing') {
       const currentPlayer = state.players[state.currentPlayerIndex];
       if (currentPlayer && !currentPlayer.eliminated) {
         const pPresence = presenceMap[currentPlayer.id];
-        const isOnline = Boolean(pPresence?.online) && (now - (pPresence?.lastSeen || 0) < 15000);
+        const isOnline = Boolean(pPresence?.online) && (serverNow - (pPresence?.lastSeen || 0) < 20000);
         if (!isOnline) {
           if (inactiveTurnPlayerId !== currentPlayer.id) {
             inactiveTurnPlayerId = currentPlayer.id;
             inactiveTurnStartTime = now;
-          } else if (now - inactiveTurnStartTime >= 1000) {
-            // Silently advance past the inactive player so other players are never blocked
+          } else if (now - inactiveTurnStartTime >= 15000) {
+            // Advance past the disconnected player so other players are never permanently blocked
             engine.autoSkipInactivePlayer(state, state.currentPlayerIndex);
             inactiveTurnPlayerId = null;
             inactiveTurnStartTime = null;
@@ -456,37 +483,42 @@ export function listenForActions(roomCode, state, { onError, onStateChange } = {
     clearInterval(timerInterval);
     off(actionsRef, 'value', listener);
     off(presenceRef, 'value', presenceListener);
+    off(offsetRef, 'value', offsetListener);
   };
 }
 
 function applyAction(state, action) {
+  const pIdx = action.playerId
+    ? state.players.findIndex(p => p.id === action.playerId)
+    : action.playerIndex;
+
   switch (action.type) {
     case 'playCard':
-      engine.playCard(state, action.playerIndex, action.cardId, action.options || {});
+      engine.playCard(state, pIdx, action.cardId, action.options || {});
       break;
     case 'drawVoluntary':
-      engine.drawVoluntary(state, action.playerIndex);
+      engine.drawVoluntary(state, pIdx);
       break;
     case 'takeStackPenalty':
-      engine.takeStackPenalty(state, action.playerIndex);
+      engine.takeStackPenalty(state, pIdx);
       break;
     case 'endTurnVoluntary':
-      engine.endTurnVoluntary(state, action.playerIndex);
+      engine.endTurnVoluntary(state, pIdx);
       break;
     case 'callUno':
-      engine.callUno(state, action.playerIndex);
+      engine.callUno(state, pIdx);
       break;
     case 'catchUno':
-      engine.catchUno(state, action.playerIndex, action.targetPlayerId);
+      engine.catchUno(state, pIdx, action.targetPlayerId);
       break;
     case 'castMercyVote':
       engine.castMercyVote(state, action.targetPlayerId, action.voterId, action.vote);
       break;
     case 'peekHand':
-      engine.peekHand(state, action.playerIndex, action.targetPlayerId);
+      engine.peekHand(state, pIdx, action.targetPlayerId);
       break;
     case 'drawRouletteCard':
-      engine.drawRouletteCard(state, action.playerIndex);
+      engine.drawRouletteCard(state, pIdx);
       break;
     case 'lateJoin':
       engine.addLatePlayer(state, action.playerName, action.playerId);
@@ -540,14 +572,14 @@ export function setupPresence(roomCode, playerId) {
   const markOnline = () => {
     set(userPresenceRef, {
       online: true,
-      lastSeen: Date.now(),
+      lastSeen: serverTimestamp(),
     }).catch(() => {});
   };
 
   const markOffline = () => {
     set(userPresenceRef, {
       online: false,
-      lastSeen: Date.now(),
+      lastSeen: serverTimestamp(),
     }).catch(() => {});
   };
 
@@ -557,7 +589,7 @@ export function setupPresence(roomCode, playerId) {
   try {
     onDisconnect(userPresenceRef).set({
       online: false,
-      lastSeen: Date.now(),
+      lastSeen: serverTimestamp(),
     });
   } catch (e) {}
 
@@ -566,24 +598,20 @@ export function setupPresence(roomCode, playerId) {
       try {
         onDisconnect(userPresenceRef).set({
           online: false,
-          lastSeen: Date.now(),
+          lastSeen: serverTimestamp(),
         });
       } catch (e) {}
       markOnline();
     }
   });
 
-  // Periodic heartbeat every 4 seconds
+  // Periodic heartbeat every 4 seconds (keep alive even if tab is backgrounded while phone switches apps)
   heartbeatTimer = setInterval(() => {
-    if (document.visibilityState !== 'hidden') {
-      markOnline();
-    }
+    markOnline();
   }, 4000);
 
   const handleVisibilityChange = () => {
-    if (document.visibilityState === 'hidden') {
-      markOffline();
-    } else if (document.visibilityState === 'visible') {
+    if (document.visibilityState === 'visible') {
       markOnline();
     }
   };

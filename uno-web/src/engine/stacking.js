@@ -13,7 +13,7 @@ export function isStackableDrawCard(card) {
 }
 
 export function isBlackCard(card) {
-  return card.color === null;
+  return card.color == null;
 }
 
 export function canStackOnto(card, topStackCard) {

@@ -138,4 +138,77 @@ console.log('\n=== TEST 4: Digging Out Recovery (Successful Dig Out) ===');
   console.log('PASS - Bob successfully dug out, was marked safe, and turn passed to Alice');
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// TEST 5: Playing last card as 7 or 0 wins immediately (no swap/pass)
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n=== TEST 5: Last Card 7/0 Immediate Win ===');
+{
+  const state = engine.createGame(['Alice', 'Bob'], ['p0', 'p2']);
+  assert.strictEqual(state.players[0].id, 'p0');
+  assert.strictEqual(state.players[1].id, 'p2', 'Custom player IDs should be preserved');
+  state.currentPlayerIndex = 0;
+  state.currentColor = 'red';
+  state.discardPile = [{ id: 'top', color: 'red', type: 'number', value: 5 }];
+  state.players[0].hand = [{ id: 'last_7', color: 'red', type: 'number', value: 7 }];
+  state.players[1].hand = [
+    { id: 'b1', color: 'blue', type: 'number', value: 1 },
+    { id: 'b2', color: 'blue', type: 'number', value: 2 },
+  ];
+
+  engine.playCard(state, 0, 'last_7', { swapTargetIndex: 1 });
+  assert.strictEqual(state.status, 'finished', 'Game should finish immediately');
+  assert.strictEqual(state.winnerId, 'p0', 'Alice (p0) should be declared winner');
+  assert.strictEqual(state.players[0].hand.length, 0, 'Winner hand should remain empty');
+  assert.strictEqual(state.players[1].hand.length, 2, 'Bob hand should not be swapped with empty hand');
+  console.log('PASS - Playing last card as 7 wins immediately without swapping empty hand');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TEST 6: Mercy Rule triggers when 7 swap gives another player >= 26 cards
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n=== TEST 6: Mercy Rule on 7 Swap / 0 Pass ===');
+{
+  const state = engine.createGame(['Alice', 'Bob']);
+  state.currentPlayerIndex = 0;
+  state.currentColor = 'red';
+  state.discardPile = [{ id: 'top', color: 'red', type: 'number', value: 5 }];
+  state.players[0].hand = [{ id: 'a_7', color: 'red', type: 'number', value: 7 }];
+  for (let i = 0; i < 26; i++) {
+    state.players[0].hand.push({ id: `a_x_${i}`, color: 'blue', type: 'number', value: i % 10 });
+  }
+  state.players[1].hand = [{ id: 'b_1', color: 'green', type: 'number', value: 1 }];
+
+  engine.playCard(state, 0, 'a_7', { swapTargetIndex: 1 });
+  assert.strictEqual(state.players[1].hand.length, 26, 'Bob should now hold 26 cards');
+  assert.ok(state.mercyProcesses['p1'], 'Bob should have an active Mercy Rule process after receiving 26 cards');
+  console.log('PASS - Mercy Rule started for player receiving 26+ cards from a 7 swap');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TEST 7: Turn enforcement and double-tap takeStackPenalty guard
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n=== TEST 7: Turn Enforcement & Double-Tap Stack Guard ===');
+{
+  const state = engine.createGame(['Alice', 'Bob']);
+  state.currentPlayerIndex = 0;
+  state.currentColor = 'red';
+  state.discardPile = [{ id: 'top', color: 'red', type: 'number', value: 5 }];
+  state.players[1].hand = [{ id: 'b_card', color: 'red', type: 'number', value: 2 }];
+
+  assert.throws(() => {
+    engine.playCard(state, 1, 'b_card');
+  }, /Not your turn/, 'Out-of-turn playCard should throw');
+
+  // Test black card stack with color: undefined (simulating Firebase stripping null)
+  state.drawStack = 10;
+  state.drawStackTopCard = { id: 'wd10', type: 'wildDraw10' }; // color omitted/undefined
+  state.currentPlayerIndex = 1;
+  engine.takeStackPenalty(state, 1);
+  assert.strictEqual(state.currentPlayerIndex, 0, 'Black +10 (even with undefined color) must end victim turn');
+  assert.throws(() => {
+    engine.takeStackPenalty(state, 0);
+  }, /No active draw stack/, 'Double-tap takeStackPenalty must throw instead of skipping');
+  console.log('PASS - Out-of-turn rejected, undefined-color black card ends turn, double-tap guarded');
+}
+
 console.log('\nALL UNO AND MERCY TESTS PASSED PERFECTLY!');
