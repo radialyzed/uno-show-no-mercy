@@ -23,6 +23,7 @@ const effects = require('./specialEffects');
 const mercy = require('./mercyRule');
 
 const WILD_FAMILY = ['wildReverseDraw4', 'wildDraw6', 'wildDraw10', 'colorRoulette'];
+const VALID_COLORS = ['red', 'yellow', 'green', 'blue'];
 
 function reshuffleIfNeeded(state, need = 1) {
   while (state.deck.length < need) {
@@ -190,10 +191,34 @@ function playCard(state, playerIndex, cardId, options = {}) {
 
   const stackActive = state.drawStack > 0;
 
+  // Validate card legality & required options BEFORE mutating hand or discardPile
   if (stackActive) {
     if (!stacking.canStackOnto(card, state.drawStackTopCard)) {
       throw new Error('Card cannot be stacked onto the current draw stack');
     }
+  } else {
+    if (!isLegalPlayForEngine(state, card)) {
+      throw new Error('Illegal play');
+    }
+  }
+
+  if (options && options.chosenColor != null && !VALID_COLORS.includes(options.chosenColor)) {
+    throw new Error(`Invalid chosenColor: ${options.chosenColor}`);
+  }
+  if (!stackActive && player.hand.length > 1) {
+    if (card.type === 'number' && card.value === 7) {
+      if (options.swapTargetIndex == null || !state.players[options.swapTargetIndex] || state.players[options.swapTargetIndex].eliminated || options.swapTargetIndex === playerIndex) {
+        throw new Error('7 requires a valid active swapTargetIndex');
+      }
+    }
+    if (card.type === 'colorRoulette') {
+      if (!options.rouletteColor || !VALID_COLORS.includes(options.rouletteColor)) {
+        throw new Error('colorRoulette requires a valid rouletteColor');
+      }
+    }
+  }
+
+  if (stackActive) {
     removeFromHand(player, cardId);
     state.discardPile.push(card);
     stacking.playStackCard(state, card);
@@ -206,9 +231,6 @@ function playCard(state, playerIndex, cardId, options = {}) {
       state.direction *= -1;
     }
   } else {
-    if (!isLegalPlayForEngine(state, card)) {
-      throw new Error('Illegal play');
-    }
     removeFromHand(player, cardId);
     state.discardPile.push(card);
 

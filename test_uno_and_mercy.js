@@ -211,4 +211,43 @@ console.log('\n=== TEST 7: Turn Enforcement & Double-Tap Stack Guard ===');
   console.log('PASS - Out-of-turn rejected, undefined-color black card ends turn, double-tap guarded');
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// TEST 8: Pre-mutation validation for 7 swap & wild/roulette colors
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n=== TEST 8: Pre-Mutation Option & Color Validation ===');
+{
+  const state = engine.createGame(['Alice', 'Bob']);
+  state.currentPlayerIndex = 0;
+  state.currentColor = 'red';
+  state.discardPile = [{ id: 'top', color: 'red', type: 'number', value: 5 }];
+  state.players[0].hand = [
+    { id: 'a_7', color: 'red', type: 'number', value: 7 },
+    { id: 'a_wd6', color: null, type: 'wildDraw6' },
+    { id: 'a_cr', color: null, type: 'colorRoulette' },
+  ];
+
+  // Missing swapTargetIndex must throw AND leave hand & discardPile untouched
+  assert.throws(() => {
+    engine.playCard(state, 0, 'a_7', {});
+  }, /swapTargetIndex/);
+  assert.strictEqual(state.players[0].hand.length, 3, 'Hand must not lose 7 on failed validation');
+  assert.strictEqual(state.discardPile.length, 1, 'Discard pile must not gain 7 on failed validation');
+
+  // Invalid wild chosenColor must throw AND leave hand & discardPile untouched
+  assert.throws(() => {
+    engine.playCard(state, 0, 'a_wd6', { chosenColor: 'purple' });
+  }, /Invalid chosenColor/);
+  assert.strictEqual(state.players[0].hand.length, 3, 'Hand must not lose wild on invalid color');
+  assert.strictEqual(state.discardPile.length, 1, 'Discard pile must not gain wild on invalid color');
+
+  // Invalid rouletteColor must throw AND leave hand & discardPile untouched
+  assert.throws(() => {
+    engine.playCard(state, 0, 'a_cr', { rouletteColor: 'black' });
+  }, /rouletteColor/);
+  assert.strictEqual(state.players[0].hand.length, 3, 'Hand must not lose roulette on invalid color');
+  assert.strictEqual(state.discardPile.length, 1, 'Discard pile must not gain roulette on invalid color');
+
+  console.log('PASS - Invalid 7/wild/roulette options throw without corrupting hand or discardPile');
+}
+
 console.log('\nALL UNO AND MERCY TESTS PASSED PERFECTLY!');
