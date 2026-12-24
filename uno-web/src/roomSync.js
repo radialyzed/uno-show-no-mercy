@@ -1,6 +1,6 @@
 // roomSync.js (browser version)
 import { db } from './firebaseConfig.js';
-import { ref, push, onValue, remove, update, off, get, set, onDisconnect, serverTimestamp } from 'firebase/database';
+import { ref, push, onValue, remove, update, off, get, set, onDisconnect, serverTimestamp, runTransaction } from 'firebase/database';
 import * as engine from './engine/engine.js';
 
 export function generateRoomCode() {
@@ -389,6 +389,7 @@ export function listenForActions(roomCode, state, { onError, onStateChange } = {
 
   let inactiveTurnPlayerId = null;
   let inactiveTurnStartTime = null;
+  const hostInstanceId = 'host_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now();
 
   // Background timer ticker for Mercy Rule, UNO Catch, and Inactive Player Auto-Skip
   const timerInterval = setInterval(() => {
@@ -397,14 +398,14 @@ export function listenForActions(roomCode, state, { onError, onStateChange } = {
     const serverNow = now + serverTimeOffset;
 
     // 1. Check UNO Catch Opportunity expiry
-    if (state.unoCatchOpportunity && now > state.unoCatchOpportunity.expiresAt) {
+    if (state.unoCatchOpportunity && serverNow > state.unoCatchOpportunity.expiresAt) {
       state.unoCatchOpportunity = null;
       stateChanged = true;
     }
 
-    // 2. Check Mercy Rule phase timers
+    // 2. Check Mercy Rule phase timers (using server-synced time)
     for (const [pid, proc] of Object.entries(state.mercyProcesses || {})) {
-      if (proc.phaseExpiresAt && now >= proc.phaseExpiresAt) {
+      if (proc.phaseExpiresAt && serverNow >= proc.phaseExpiresAt) {
         if (proc.phase === 'digging_out') {
           engine.expireDiggingOut(state, pid);
           stateChanged = true;
@@ -462,16 +463,29 @@ export function listenForActions(roomCode, state, { onError, onStateChange } = {
         if (actionIds.length === 0) break;
 
         for (const actionId of actionIds) {
-          const action = actions[actionId];
+          const actionRef = ref(db, `rooms/${roomCode}/actions/${actionId}`);
+          let claimedAction = null;
           try {
-            applyAction(state, action);
+            const txResult = await runTransaction(actionRef, (current) => {
+              if (!current || current._claimedBy) return;
+              return { ...current, _claimedBy: hostInstanceId };
+            });
+            if (!txResult.committed) continue;
+            claimedAction = txResult.snapshot.val();
+          } catch (txErr) {
+            console.warn('Action claim transaction failed:', actionId, txErr?.message);
+            continue;
+          }
+
+          try {
+            applyAction(state, claimedAction);
             await pushFullState(roomCode, state);
             if (onStateChange) onStateChange(state);
           } catch (err) {
-            if (onError) onError(action, err);
-            else console.log('Action failed:', action, err.message);
+            if (onError) onError(claimedAction, err);
+            else console.log('Action failed:', claimedAction, err.message);
           }
-          await remove(ref(db, `rooms/${roomCode}/actions/${actionId}`));
+          await remove(actionRef);
         }
       }
     } finally {
@@ -511,9 +525,14 @@ function applyAction(state, action) {
     case 'catchUno':
       engine.catchUno(state, pIdx, action.targetPlayerId);
       break;
-    case 'castMercyVote':
-      engine.castMercyVote(state, action.targetPlayerId, action.voterId, action.vote);
+    case 'castMercyVote': {
+      const resolvedVoterId = action.playerId || (pIdx >= 0 && state.players[pIdx]?.id) || action.voterId;
+      if (action.playerId && action.voterId && action.voterId !== action.playerId) {
+        throw new Error('Unauthorized vote: voterId does not match playerId');
+      }
+      engine.castMercyVote(state, action.targetPlayerId, resolvedVoterId, action.vote);
       break;
+    }
     case 'peekHand':
       engine.peekHand(state, pIdx, action.targetPlayerId);
       break;

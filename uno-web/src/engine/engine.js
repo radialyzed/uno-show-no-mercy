@@ -71,6 +71,7 @@ function finalizeEliminationIfNeeded(state, playerId) {
   if (proc && mercy.isEliminated(proc)) {
     const player = state.players.find(p => p.id === playerId);
     player.eliminated = true;
+    player.eliminatedReason = 'mercy_rule';
     player.setAsideHand = player.hand;
     player.hand = [];
     delete state.mercyProcesses[playerId];
