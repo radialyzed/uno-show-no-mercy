@@ -1,0 +1,12 @@
+[package]
+name = "uno-show-no-mercy"
+version = "0.1.0"
+description = "UNO: Show 'Em No Mercy desktop application"
+authors = ["Radialyzed"]
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
