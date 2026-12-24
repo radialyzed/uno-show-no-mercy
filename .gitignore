@@ -22,3 +22,11 @@ uno-web/dist/
 .env.local
 .DS_Store
 Thumbs.db
+
+# Native app build outputs
+uno-web/src-tauri/target/
+uno-web/src-tauri/gen/
+uno-web/android/.gradle/
+uno-web/android/build/
+uno-web/android/app/build/
+uno-web/android/local.properties
