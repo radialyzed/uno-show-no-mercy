@@ -8,6 +8,10 @@ import * as mercy from './mercyRule.js';
 const WILD_FAMILY = ['wildReverseDraw4', 'wildDraw6', 'wildDraw10', 'colorRoulette'];
 const VALID_COLORS = ['red', 'yellow', 'green', 'blue'];
 
+function getNow(state) {
+  return typeof state?._serverNow === 'number' ? state._serverNow : Date.now();
+}
+
 function localShuffle(arr) {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) {
@@ -54,7 +58,7 @@ function checkAndStartMercy(state, playerIndex) {
   // Mercy rule triggers only if hand exceeds 25 cards (26 or more)
   if (player.hand.length >= 26 && !state.mercyProcesses[player.id]) {
     const others = state.players.filter(p => p.id !== player.id && !p.eliminated).map(p => p.id);
-    state.mercyProcesses[player.id] = mercy.startMercyCheck(player.id, others);
+    state.mercyProcesses[player.id] = mercy.startMercyCheck(player.id, others, getNow(state));
   }
 }
 
@@ -272,7 +276,7 @@ export function playCard(state, playerIndex, cardId, options = {}) {
       state.unoCatchOpportunity = {
         playerId: player.id,
         playerName: player.name,
-        expiresAt: Date.now() + 3000,
+        expiresAt: getNow(state) + 3000,
       };
     }
   } else if (player.hand.length > 2 || player.hand.length === 0) {
@@ -695,19 +699,19 @@ export function autoSkipInactivePlayer(state, playerIndex) {
 
 export function expireDiggingOut(state, playerId) {
   const proc = state.mercyProcesses[playerId];
-  if (proc) mercy.diggingOutTimeExpired(proc);
+  if (proc) mercy.diggingOutTimeExpired(proc, getNow(state));
 }
 
 export function castMercyVote(state, playerId, voterId, vote) {
   const proc = state.mercyProcesses[playerId];
   if (!proc) throw new Error('No active mercy process for this player');
-  mercy.castVote(proc, voterId, vote);
+  mercy.castVote(proc, voterId, vote, getNow(state));
   finalizeEliminationIfNeeded(state, playerId);
 }
 
 export function expireVoting(state, playerId) {
   const proc = state.mercyProcesses[playerId];
-  if (proc) mercy.votingTimeExpired(proc);
+  if (proc) mercy.votingTimeExpired(proc, getNow(state));
 }
 
 export function expireFinalWindow(state, playerId) {
@@ -748,7 +752,7 @@ export function catchUno(state, catcherPlayerIndex, targetPlayerId) {
     throw new Error('No active UNO catch opportunity for this player');
   }
 
-  if (Date.now() > state.unoCatchOpportunity.expiresAt) {
+  if (getNow(state) > state.unoCatchOpportunity.expiresAt) {
     state.unoCatchOpportunity = null;
     throw new Error('UNO catch opportunity has expired');
   }

@@ -60,6 +60,9 @@ export function castVote(process, voterId, vote, now = Date.now()) {
   if (!process.otherPlayerIds.includes(voterId)) {
     throw new Error('Voter is not an eligible voter for this process');
   }
+  if (Object.prototype.hasOwnProperty.call(process.votes, voterId)) {
+    throw new Error('Voter has already cast a vote in this round');
+  }
   process.votes[voterId] = vote;
 
   const totalVoters = process.otherPlayerIds.length;

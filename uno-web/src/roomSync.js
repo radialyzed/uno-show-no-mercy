@@ -2,6 +2,7 @@
 import { db } from './firebaseConfig.js';
 import { ref, push, onValue, remove, update, off, get, set, onDisconnect, serverTimestamp, runTransaction } from 'firebase/database';
 import * as engine from './engine/engine.js';
+import { createHostCoordinator } from './roomCoordinator.js';
 
 export function generateRoomCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -283,6 +284,7 @@ export async function pushFullState(roomCode, state) {
     direction: state.direction,
     currentPlayerIndex: state.currentPlayerIndex,
     currentColor: state.currentColor,
+    appliedActionIds: state.appliedActionIds || {},
     discardPile: state.discardPile,
     status: state.status,
     winnerId: state.winnerId || null,
@@ -366,6 +368,7 @@ export async function reconstructEngineState(roomCode) {
     peekCharges: publicState.peekCharges || {},
     lastEvent: publicState.lastEvent || null,
     finalRankings: publicState.finalRankings || null,
+    appliedActionIds: engineData.appliedActionIds || {},
     mercyProcesses,
   };
 
@@ -375,8 +378,8 @@ export async function reconstructEngineState(roomCode) {
 export function listenForActions(roomCode, state, { onError, onStateChange } = {}) {
   const actionsRef = ref(db, `rooms/${roomCode}/actions`);
   const presenceRef = ref(db, `rooms/${roomCode}/presence`);
+  const leaseRef = ref(db, `rooms/${roomCode}/hostLease`);
   const offsetRef = ref(db, '.info/serverTimeOffset');
-  let isProcessing = false;
   let presenceMap = {};
   let serverTimeOffset = 0;
 
@@ -387,113 +390,52 @@ export function listenForActions(roomCode, state, { onError, onStateChange } = {
     serverTimeOffset = snap.val() || 0;
   });
 
-  let inactiveTurnPlayerId = null;
-  let inactiveTurnStartTime = null;
   const hostInstanceId = 'host_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now();
+  const stateRef = { current: state };
+
+  const coordinator = createHostCoordinator({
+    hostId: hostInstanceId,
+    getNow: () => Date.now() + serverTimeOffset,
+    transactLease: async (updateFn) => {
+      const res = await runTransaction(leaseRef, updateFn);
+      return { committed: res.committed, val: res.snapshot.val() };
+    },
+    transactAction: async (actionId, updateFn) => {
+      const res = await runTransaction(ref(db, `rooms/${roomCode}/actions/${actionId}`), updateFn);
+      return { committed: res.committed, val: res.snapshot.val() };
+    },
+    reloadState: () => reconstructEngineState(roomCode),
+    applyAction: (st, act) => applyAction(st, act),
+    pushState: (st) => pushFullState(roomCode, st),
+    removeAction: (actionId) => remove(ref(db, `rooms/${roomCode}/actions/${actionId}`)),
+    onError: (act, err) => {
+      if (onError) onError(act, err);
+      else console.log('Action failed:', act, err.message);
+    },
+    onStateChange,
+  });
+
+  // Acquire room-level host lease immediately and renew every 3 seconds
+  coordinator.acquireOrRenewLease().catch(err => console.warn('Initial lease acquire failed:', err?.message));
+  const leaseInterval = setInterval(() => {
+    coordinator.acquireOrRenewLease().catch(err => console.warn('Lease renewal failed:', err?.message));
+  }, 3000);
 
   // Background timer ticker for Mercy Rule, UNO Catch, and Inactive Player Auto-Skip
+  // Only executes when this instance holds the valid room-level host lease.
   const timerInterval = setInterval(() => {
-    let stateChanged = false;
-    const now = Date.now();
-    const serverNow = now + serverTimeOffset;
-
-    // 1. Check UNO Catch Opportunity expiry
-    if (state.unoCatchOpportunity && serverNow > state.unoCatchOpportunity.expiresAt) {
-      state.unoCatchOpportunity = null;
-      stateChanged = true;
-    }
-
-    // 2. Check Mercy Rule phase timers (using server-synced time)
-    for (const [pid, proc] of Object.entries(state.mercyProcesses || {})) {
-      if (proc.phaseExpiresAt && serverNow >= proc.phaseExpiresAt) {
-        if (proc.phase === 'digging_out') {
-          engine.expireDiggingOut(state, pid);
-          stateChanged = true;
-        } else if (proc.phase === 'voting') {
-          engine.expireVoting(state, pid);
-          stateChanged = true;
-        } else if (proc.phase === 'final_window') {
-          engine.expireFinalWindow(state, pid);
-          stateChanged = true;
-        }
-      }
-    }
-
-    // 3. Check for Inactive Player on their turn (15-second grace period after true disconnect)
-    if (state.status === 'playing') {
-      const currentPlayer = state.players[state.currentPlayerIndex];
-      if (currentPlayer && !currentPlayer.eliminated) {
-        const pPresence = presenceMap[currentPlayer.id];
-        const isOnline = Boolean(pPresence?.online) && (serverNow - (pPresence?.lastSeen || 0) < 20000);
-        if (!isOnline) {
-          if (inactiveTurnPlayerId !== currentPlayer.id) {
-            inactiveTurnPlayerId = currentPlayer.id;
-            inactiveTurnStartTime = now;
-          } else if (now - inactiveTurnStartTime >= 15000) {
-            // Advance past the disconnected player so other players are never permanently blocked
-            engine.autoSkipInactivePlayer(state, state.currentPlayerIndex);
-            inactiveTurnPlayerId = null;
-            inactiveTurnStartTime = null;
-            stateChanged = true;
-          }
-        } else {
-          inactiveTurnPlayerId = null;
-          inactiveTurnStartTime = null;
-        }
-      }
-    }
-
-    if (stateChanged) {
-      pushFullState(roomCode, state).catch(err => console.error('Timer sync error:', err));
-      if (onStateChange) onStateChange(state);
-    }
+    coordinator.tickTimers(stateRef, engine, presenceMap).catch(err => {
+      console.error('Timer sync error:', err);
+    });
   }, 250);
 
   const listener = onValue(actionsRef, async (snapshot) => {
-    if (isProcessing) return;
     if (!snapshot.exists()) return;
-
-    isProcessing = true;
-    try {
-      while (true) {
-        const snap = await get(actionsRef);
-        if (!snap.exists()) break;
-        const actions = snap.val();
-        const actionIds = Object.keys(actions).sort();
-        if (actionIds.length === 0) break;
-
-        for (const actionId of actionIds) {
-          const actionRef = ref(db, `rooms/${roomCode}/actions/${actionId}`);
-          let claimedAction = null;
-          try {
-            const txResult = await runTransaction(actionRef, (current) => {
-              if (!current || current._claimedBy) return;
-              return { ...current, _claimedBy: hostInstanceId };
-            });
-            if (!txResult.committed) continue;
-            claimedAction = txResult.snapshot.val();
-          } catch (txErr) {
-            console.warn('Action claim transaction failed:', actionId, txErr?.message);
-            continue;
-          }
-
-          try {
-            applyAction(state, claimedAction);
-            await pushFullState(roomCode, state);
-            if (onStateChange) onStateChange(state);
-          } catch (err) {
-            if (onError) onError(claimedAction, err);
-            else console.log('Action failed:', claimedAction, err.message);
-          }
-          await remove(actionRef);
-        }
-      }
-    } finally {
-      isProcessing = false;
-    }
+    await coordinator.processActions(snapshot.val(), stateRef);
   });
 
   return () => {
+    clearInterval(leaseInterval);
     clearInterval(timerInterval);
     off(actionsRef, 'value', listener);
     off(presenceRef, 'value', presenceListener);
@@ -526,11 +468,14 @@ function applyAction(state, action) {
       engine.catchUno(state, pIdx, action.targetPlayerId);
       break;
     case 'castMercyVote': {
-      const resolvedVoterId = action.playerId || (pIdx >= 0 && state.players[pIdx]?.id) || action.voterId;
+      // Note: On Firebase Spark tier (no Firebase Auth / Cloud Functions), action.playerId
+      // is client-supplied and not cryptographically authenticated. We still reject obvious
+      // mismatches and duplicate votes per voterId in mercyRule.castVote().
+      const claimedVoterId = action.playerId || (pIdx >= 0 && state.players[pIdx]?.id) || action.voterId;
       if (action.playerId && action.voterId && action.voterId !== action.playerId) {
-        throw new Error('Unauthorized vote: voterId does not match playerId');
+        throw new Error('Unauthorized vote: voterId does not match client playerId');
       }
-      engine.castMercyVote(state, action.targetPlayerId, resolvedVoterId, action.vote);
+      engine.castMercyVote(state, action.targetPlayerId, claimedVoterId, action.vote);
       break;
     }
     case 'peekHand':
@@ -695,6 +640,7 @@ export async function returnRoomToLobby(roomCode) {
   await remove(ref(db, `rooms/${roomCode}/publicState`));
   await remove(ref(db, `rooms/${roomCode}/actions`));
   await remove(ref(db, `rooms/${roomCode}/mercy`));
+  await remove(ref(db, `rooms/${roomCode}/hostLease`));
 }
 
 export async function togglePlayerReady(roomCode, playerId, currentReady) {
